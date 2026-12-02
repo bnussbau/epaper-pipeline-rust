@@ -1,0 +1,168 @@
+use epaper_pipeline::{
+    BrowserStage, Model, Payload, ProcessingError, RenderRequest, Renderer, Stage,
+};
+use std::path::Path;
+
+mod common;
+
+struct PngRenderer;
+
+impl Renderer for PngRenderer {
+    fn render(&self, _request: &RenderRequest, output: &Path) -> Result<(), ProcessingError> {
+        image::RgbImage::from_pixel(1, 1, image::Rgb([255, 255, 255]))
+            .save(output)
+            .map_err(|error| ProcessingError::new(error.to_string()))?;
+        Ok(())
+    }
+}
+
+fn html_stage() -> BrowserStage {
+    BrowserStage::new().html("<html><body><h1>Test</h1></body></html>")
+}
+
+#[test]
+fn can_be_instantiated() {
+    let _stage = BrowserStage::new();
+}
+
+#[test]
+fn can_be_instantiated_with_custom_browsershot_instance() {
+    let _stage = BrowserStage::with_renderer(Box::new(PngRenderer));
+}
+
+#[test]
+fn uses_default_browsershot_when_none_provided() {
+    let _stage = BrowserStage::new();
+}
+
+#[test]
+fn accepts_custom_browsershot_instance_in_constructor() {
+    let stage =
+        BrowserStage::with_renderer(Box::new(PngRenderer)).html("<html><body>Test</body></html>");
+    assert!(stage.get_width().is_none());
+}
+
+#[test]
+fn can_set_html_content() {
+    let stage = BrowserStage::new().html("<html><body>Test</body></html>");
+    assert!(stage.get_width().is_none());
+}
+
+#[test]
+fn can_set_width_and_height() {
+    let stage = BrowserStage::new().width(1024).height(768);
+    assert_eq!(stage.get_width(), Some(1024));
+    assert_eq!(stage.get_height(), Some(768));
+}
+
+#[test]
+fn can_set_browsershot_options() {
+    let stage = BrowserStage::new().set_browser_option("timeout", 30);
+    assert!(stage.get_width().is_none());
+}
+
+#[test]
+fn can_set_url() {
+    let stage = BrowserStage::new().url("https://example.com");
+    assert!(stage.get_width().is_none());
+}
+
+#[test]
+fn throws_exception_when_no_html_content_or_url_is_provided() {
+    let mut stage = BrowserStage::new();
+    common::assert_err_contains(
+        stage.process(Payload::Null),
+        "No HTML content or URL provided for browser rendering. Use html() or url() method to set content or URL.",
+    );
+}
+
+#[test]
+fn throws_exception_when_both_html_and_url_are_provided() {
+    let mut stage = BrowserStage::new()
+        .html("<html><body>Test</body></html>")
+        .url("https://example.com");
+    common::assert_err_contains(
+        stage.process(Payload::Null),
+        "Provide either HTML content or a URL, not both. Use html() or url().",
+    );
+}
+
+#[test]
+fn can_process_url_set_on_stage() {
+    let mut stage = BrowserStage::with_renderer(Box::new(PngRenderer)).url("https://example.com");
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn can_process_html_set_on_stage() {
+    let mut stage = html_stage();
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn can_process_with_custom_width_and_height() {
+    let mut stage = html_stage().width(1024).height(768);
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn can_process_with_browsershot_options() {
+    let mut stage = html_stage().set_browser_option("timeout", 30);
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn can_use_default_dimensions() {
+    let stage = BrowserStage::new().use_default_dimensions();
+    assert!(stage.get_width().is_none());
+}
+
+#[test]
+fn can_configure_from_model() {
+    let stage = BrowserStage::new().configure_from_model(Model::TRMNL_OG);
+    assert_eq!(stage.get_width(), Some(800));
+    assert_eq!(stage.get_height(), Some(480));
+}
+
+#[test]
+fn configures_dimensions_from_model_when_not_using_default_dimensions() {
+    let model = Model::TRMNL_OG;
+    let stage = BrowserStage::new().configure_from_model(model);
+    assert_eq!(
+        stage.get_width(),
+        Some(u32::try_from(model.get_width()).unwrap())
+    );
+    assert_eq!(
+        stage.get_height(),
+        Some(u32::try_from(model.get_height()).unwrap())
+    );
+}
+
+#[test]
+fn ignores_model_dimensions_when_use_default_dimensions_is_called() {
+    let stage = BrowserStage::new()
+        .use_default_dimensions()
+        .configure_from_model(Model::TRMNL_OG);
+    assert_eq!(stage.get_width(), Some(800));
+    assert_eq!(stage.get_height(), Some(480));
+}
+
+#[test]
+fn can_process_with_model_configured_dimensions() {
+    let mut stage = html_stage().configure_from_model(Model::TRMNL_OG);
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn can_process_with_use_default_dimensions_ignoring_model() {
+    let mut stage = html_stage()
+        .use_default_dimensions()
+        .configure_from_model(Model::TRMNL_OG);
+    common::assert_output_exists(stage.process(Payload::Null));
+}
+
+#[test]
+fn throws_processing_exception_when_browsershot_fails() {
+    let mut stage = html_stage().set_browser_option("timeout", 1);
+    common::assert_err_contains(stage.process(Payload::Null), "Browser rendering failed:");
+}
