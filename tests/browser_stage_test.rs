@@ -1,5 +1,5 @@
 use epaper_pipeline::{
-    BrowserStage, Model, Payload, ProcessingError, RenderRequest, Renderer, Stage,
+    BrowserStage, Browsershot, Model, Payload, ProcessingError, RenderRequest, Renderer, Stage,
 };
 use std::path::Path;
 
@@ -27,7 +27,8 @@ fn can_be_instantiated() {
 
 #[test]
 fn can_be_instantiated_with_custom_browsershot_instance() {
-    let _stage = BrowserStage::with_renderer(Box::new(PngRenderer));
+    let _stage =
+        BrowserStage::with_browsershot(Browsershot::html("<html><body>Test</body></html>"));
 }
 
 #[test]
@@ -37,8 +38,8 @@ fn uses_default_browsershot_when_none_provided() {
 
 #[test]
 fn accepts_custom_browsershot_instance_in_constructor() {
-    let stage =
-        BrowserStage::with_renderer(Box::new(PngRenderer)).html("<html><body>Test</body></html>");
+    let stage = BrowserStage::with_browsershot(Browsershot::html("<html></html>"))
+        .html("<html><body>Test</body></html>");
     assert!(stage.get_width().is_none());
 }
 
@@ -107,7 +108,7 @@ fn can_process_with_custom_width_and_height() {
 
 #[test]
 fn can_process_with_browsershot_options() {
-    let mut stage = html_stage().set_browser_option("timeout", 30);
+    let mut stage = html_stage().set_browser_option("timeout", 60_000);
     common::assert_output_exists(stage.process(Payload::Null));
 }
 

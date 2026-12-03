@@ -15,4 +15,6 @@ pub use model::Model;
 pub use payload::Payload;
 pub use pipeline::EpaperPipeline;
 pub use stage::Stage;
-pub use stages::{BrowserStage, ChromeRenderer, ImageStage, RenderRequest, Renderer, Source};
+pub use stages::{
+    BrowserStage, Browsershot, ChromeRenderer, ImageStage, RenderRequest, Renderer, Source,
+};

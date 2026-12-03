@@ -4,13 +4,11 @@ use crate::payload::Payload;
 use crate::pipeline::EpaperPipeline;
 use crate::stage::Stage;
 use crate::ProcessingError;
-use headless_chrome::protocol::cdp::{Emulation, Page};
-use headless_chrome::{Browser, LaunchOptions};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+
+pub use spatie_browsershot::Browsershot;
 
 const DEFAULT_WIDTH: u32 = 800;
 const DEFAULT_HEIGHT: u32 = 480;
@@ -37,92 +35,44 @@ pub trait Renderer {
     fn render(&self, request: &RenderRequest, output: &Path) -> Result<(), ProcessingError>;
 }
 
-/// Headless Chrome via `headless_chrome`, standing in for Puppeteer.
+/// Default renderer. Drives [`Browsershot`] the same way the PHP stage does.
 #[derive(Debug, Default)]
-pub struct ChromeRenderer;
+pub struct ChromeRenderer {
+    browsershot: Option<Browsershot>,
+}
+
+impl ChromeRenderer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Start from a configured Browsershot, matching PHP's optional constructor instance.
+    pub fn with_browsershot(browsershot: Browsershot) -> Self {
+        Self {
+            browsershot: Some(browsershot),
+        }
+    }
+}
 
 impl Renderer for ChromeRenderer {
     fn render(&self, request: &RenderRequest, output: &Path) -> Result<(), ProcessingError> {
-        let browser = launch_browser(request.width, request.height)?;
-        let tab = browser
-            .new_tab()
-            .map_err(|error| ProcessingError::new(error.to_string()))?;
-
-        if let Some(timeout) = number_u64(&request.options, "timeout") {
-            tab.set_default_timeout(Duration::from_millis(timeout));
-        }
-
-        let scale = number_f64(&request.options, "deviceScaleFactor").unwrap_or(1.0);
-        tab.call_method(Emulation::SetDeviceMetricsOverride {
-            width: request.width,
-            height: request.height,
-            device_scale_factor: scale,
-            mobile: false,
-            scale: None,
-            screen_width: None,
-            screen_height: None,
-            position_x: None,
-            position_y: None,
-            dont_set_visible_size: None,
-            screen_orientation: None,
-            viewport: None,
-            display_feature: None,
-            device_posture: None,
-        })
-        .map_err(|error| ProcessingError::new(error.to_string()))?;
-
+        let mut shot = match (&self.browsershot, &request.source) {
+            (Some(browsershot), Source::Url(url)) => browsershot.clone().set_url(url),
+            (Some(browsershot), Source::Html(html)) => browsershot.clone().set_html(html),
+            (None, Source::Url(url)) => Browsershot::url(url),
+            (None, Source::Html(html)) => Browsershot::html(html),
+        };
+        shot = shot
+            .window_size(request.width, request.height)
+            .set_screenshot_type("png", None);
         if let Some(timezone) = &request.timezone {
-            tab.call_method(Emulation::SetTimezoneOverride {
-                timezone_id: timezone.clone(),
-            })
-            .map_err(|error| ProcessingError::new(error.to_string()))?;
+            shot = shot.set_environment_options([("TZ", timezone.as_str())]);
         }
-
-        let html_file = match &request.source {
-            Source::Html(html) => Some(write_html(html)?),
-            Source::Url(_) => None,
-        };
-        let url = match &request.source {
-            Source::Html(_) => file_url(html_file.as_ref().expect("html temp file").path())?,
-            Source::Url(url) => url.clone(),
-        };
-
-        tab.navigate_to(&url)
-            .map_err(|error| ProcessingError::new(error.to_string()))?;
-        let timeout = number_u64(&request.options, "timeout").unwrap_or(60_000);
-        wait_until_ready(&tab, Duration::from_millis(timeout))?;
-
-        if let Some(css) = style_content(&request.options) {
-            let literal = serde_json::to_string(&css)
-                .map_err(|error| ProcessingError::new(error.to_string()))?;
-            let script = format!(
-                "(function(){{var s=document.createElement('style');s.textContent={literal};(document.head||document.documentElement).appendChild(s);}})()"
-            );
-            tab.evaluate(&script, false)
-                .map_err(|error| ProcessingError::new(error.to_string()))?;
+        for (name, value) in &request.options {
+            shot = shot.set_option(name, value.clone());
         }
-
-        if let Some(delay) = number_u64(&request.options, "delay") {
-            std::thread::sleep(Duration::from_millis(delay));
-        }
-
-        let png = tab
-            .capture_screenshot(
-                Page::CaptureScreenshotFormatOption::Png,
-                None,
-                Some(Page::Viewport {
-                    x: 0.0,
-                    y: 0.0,
-                    width: f64::from(request.width),
-                    height: f64::from(request.height),
-                    scale: 1.0,
-                }),
-                true,
-            )
-            .map_err(|error| ProcessingError::new(error.to_string()))?;
-        std::fs::write(output, png).map_err(|error| ProcessingError::new(error.to_string()))?;
-        drop(html_file);
-        Ok(())
+        shot.save(output)
+            .map_err(|error| ProcessingError::new(error.to_string()))
     }
 }
 
@@ -140,7 +90,12 @@ pub struct BrowserStage {
 
 impl BrowserStage {
     pub fn new() -> Self {
-        Self::with_renderer(Box::new(ChromeRenderer))
+        Self::with_renderer(Box::new(ChromeRenderer::new()))
+    }
+
+    /// Use a preconfigured [`Browsershot`], as PHP's `new BrowserStage($browsershot)` does.
+    pub fn with_browsershot(browsershot: Browsershot) -> Self {
+        Self::with_renderer(Box::new(ChromeRenderer::with_browsershot(browsershot)))
     }
 
     pub fn with_renderer(renderer: Box<dyn Renderer>) -> Self {
@@ -308,88 +263,4 @@ fn temp_png(prefix: &str) -> Result<PathBuf, ProcessingError> {
     file.into_temp_path()
         .keep()
         .map_err(|error| ProcessingError::new(error.to_string()))
-}
-
-fn write_html(html: &str) -> Result<tempfile::NamedTempFile, ProcessingError> {
-    let mut file = tempfile::Builder::new()
-        .suffix(".html")
-        .tempfile()
-        .map_err(|error| ProcessingError::new(error.to_string()))?;
-    file.write_all(html.as_bytes())
-        .map_err(|error| ProcessingError::new(error.to_string()))?;
-    Ok(file)
-}
-
-fn file_url(path: &Path) -> Result<String, ProcessingError> {
-    url::Url::from_file_path(path)
-        .map(|url| url.to_string())
-        .map_err(|()| {
-            ProcessingError::new(format!("Failed to build file URL for {}", path.display()))
-        })
-}
-
-fn launch_browser(width: u32, height: u32) -> Result<Browser, ProcessingError> {
-    let options = LaunchOptions::default_builder()
-        .headless(true)
-        .sandbox(true)
-        .window_size(Some((width, height)))
-        .build()
-        .map_err(|error| ProcessingError::new(error.to_string()))?;
-    Browser::new(options).map_err(|error| ProcessingError::new(error.to_string()))
-}
-
-fn number_u64(options: &BTreeMap<String, Value>, key: &str) -> Option<u64> {
-    options.get(key).and_then(|value| match value {
-        Value::Number(number) => number
-            .as_u64()
-            .or_else(|| number.as_i64().map(|value| value as u64)),
-        _ => None,
-    })
-}
-
-fn number_f64(options: &BTreeMap<String, Value>, key: &str) -> Option<f64> {
-    options.get(key).and_then(Value::as_f64)
-}
-
-fn style_content(options: &BTreeMap<String, Value>) -> Option<String> {
-    options
-        .get("addStyleTag")
-        .and_then(|value| value.get("content"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-}
-
-/// Waits until Chrome has left `about:blank` and finished the navigation.
-///
-/// `Tab::wait_until_navigated` sleeps 100ms between checks, so a Browsershot
-/// timeout under 100ms uses a 1ms poll instead. A 1ms timeout still fails.
-fn wait_until_ready(tab: &headless_chrome::Tab, timeout: Duration) -> Result<(), ProcessingError> {
-    if timeout >= Duration::from_millis(100) {
-        tab.set_default_timeout(timeout);
-        return tab
-            .wait_until_navigated()
-            .map(|_| ())
-            .map_err(|error| ProcessingError::new(error.to_string()));
-    }
-
-    let started = Instant::now();
-    loop {
-        if started.elapsed() > timeout {
-            return Err(ProcessingError::new("navigation timed out"));
-        }
-        let left_blank = !tab.get_url().starts_with("about:");
-        if left_blank {
-            if let Ok(state) = tab.evaluate("document.readyState", false) {
-                let complete =
-                    matches!(state.value, Some(Value::String(ref ready)) if ready == "complete");
-                if complete && started.elapsed() <= timeout {
-                    return Ok(());
-                }
-            }
-        }
-        if started.elapsed() > timeout {
-            return Err(ProcessingError::new("navigation timed out"));
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
 }

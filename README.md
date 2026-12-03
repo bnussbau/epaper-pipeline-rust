@@ -6,13 +6,13 @@ Device presets come from the [TRMNL Models API](https://trmnl.com/api/models), c
 
 ## Features
 
-- **Browser rendering.** HTML or a URL, via headless Chrome.
+- **Browser rendering.** HTML or a URL, via [spatie-browsershot](https://docs.rs/spatie-browsershot).
 - **Image processing.** Resize, offset, rotate, palette remap, quantization, and format conversion via ImageMagick.
 - **Device presets.** Support for >60 different e-paper device models (TRMNL, Seeed Studio, Kobo, Kindle, Nook, …).
 
 ## Requirements
 
-- Rust 1.80 or newer (edition 2021).
+- Rust 1.89 or newer (edition 2021). `spatie-browsershot` needs 1.89.
 - ImageMagick 7 with `MagickWand` visible to `pkg-config`. Homebrew's ImageMagick 7.1.2 is the version this crate is developed against.
 - `libclang`, used by `magick_rust` when it generates bindings. On macOS the Command Line Tools copy is enough:
 
@@ -21,7 +21,7 @@ Device presets come from the [TRMNL Models API](https://trmnl.com/api/models), c
   ```
 
   If bindgen cannot see the headers, point it at the install the way the `magick_rust` docs describe (`IMAGE_MAGICK_DIR`, and `MAGICK_VERSION=7` when more than one major version is present).
-- Google Chrome or Chromium. `headless_chrome` honours the `CHROME` environment variable and otherwise looks up the usual application paths.
+- Google Chrome or Chromium. Browsershot checks `CHROME_PATH`, then `PATH`, then the usual application paths. `BrowserStage::with_browsershot` can call `set_chrome_path` instead.
 
 ## Install
 
@@ -87,7 +87,7 @@ let image = EpaperPipeline::new()
 
 ### Browser timezone
 
-`timezone` is applied only when you set it. The headless browser then uses that zone for `Date` and similar APIs. Without it, Chrome keeps the host zone.
+`timezone` is applied only when you set it, as Chrome's `TZ` environment variable. Without it, Chrome keeps the host zone.
 
 ```rust
 use epaper_pipeline::{BrowserStage, EpaperPipeline, ImageStage};
@@ -102,44 +102,27 @@ let image = EpaperPipeline::new()
     .process()?;
 ```
 
-### Custom renderer
+### Custom Browsershot
 
-`BrowserStage::with_renderer` accepts any `Renderer`. That is the stand-in for passing a custom Browsershot instance (for example a Lambda-backed one) in the PHP package. The default renderer is `ChromeRenderer`, which understands these browser options:
+`BrowserStage::with_browsershot` takes a [`Browsershot`](https://docs.rs/spatie-browsershot/latest/spatie_browsershot/struct.Browsershot.html), the same idea as passing a Browsershot instance into the PHP stage. The stage clones it, then sets the URL or HTML, window size, PNG screenshot type, timezone, and any `set_browser_option` values before `save`.
 
-| Option | Value |
-|---|---|
-| `timeout` | milliseconds |
-| `delay` | milliseconds to wait after load |
-| `deviceScaleFactor` | viewport scale |
-| `addStyleTag` | `{"content": "css"}` |
-
-Unknown option names are ignored.
+`set_browser_option` names are Browsershot option names. `timeout` and `delay` are milliseconds. `addStyleTag` is `{"content": "css"}`. Dotted keys such as `viewport.deviceScaleFactor` set nested options. Unknown names are rejected when the screenshot runs.
 
 ```rust
-use epaper_pipeline::{BrowserStage, EpaperPipeline, ImageStage, Model, ProcessingError, Renderer};
+use epaper_pipeline::{BrowserStage, Browsershot, EpaperPipeline, ImageStage, Model};
 
 let html = std::fs::read_to_string("./tests/assets/framework2_og.html")?;
 
-struct RemoteRenderer;
-impl Renderer for RemoteRenderer {
-    fn render(
-        &self,
-        request: &epaper_pipeline::RenderRequest,
-        output: &std::path::Path,
-    ) -> Result<(), ProcessingError> {
-        // Write the screenshot PNG to `output`. `request` has the source, viewport, timezone, and options.
-        let _ = request;
-        std::fs::write(output, []).map_err(|error| ProcessingError::new(error.to_string()))?;
-        Ok(())
-    }
-}
+let remote = Browsershot::html("").set_chrome_path("/usr/bin/chromium");
 
 let image = EpaperPipeline::new()
     .model(Model::OG)
-    .pipe(BrowserStage::with_renderer(Box::new(RemoteRenderer)).html(html))
+    .pipe(BrowserStage::with_browsershot(remote).html(html))
     .pipe(ImageStage::new())
     .process()?;
 ```
+
+`BrowserStage::with_renderer` accepts any `Renderer` when the screenshot should not go through Browsershot at all.
 
 ### Fake mode
 
