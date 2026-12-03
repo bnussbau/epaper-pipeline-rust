@@ -4,6 +4,9 @@ Convert HTML (or an existing image) into a bitmap an e-paper panel can display. 
 
 Device presets come from the [TRMNL Models API](https://trmnl.com/api/models), copied into `models.json` and `palettes.json`. This crate follows the behaviour of [epaper-pipeline-php](https://github.com/bnussbau/epaper-pipeline-php).
 
+<img width="800" height="480" alt="image" src="https://github.com/user-attachments/assets/0b2f5a34-4f50-43e4-9d13-cc2e49422cca" />
+
+
 ## Features
 
 - **Browser rendering.** HTML or a URL, via [spatie-browsershot](https://docs.rs/spatie-browsershot).
