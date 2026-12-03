@@ -27,7 +27,7 @@ Device presets come from the [TRMNL Models API](https://trmnl.com/api/models), c
 
 ```toml
 [dependencies]
-epaper-pipeline = "0.1"
+epaper-pipeline = "0.2"
 ```
 
 ## Usage
