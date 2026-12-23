@@ -2,7 +2,7 @@
 name = "epaper-pipeline"
 description = "Convert HTML content into optimized images for a range of e-paper devices."
 repository = "https://github.com/bnussbau/epaper-pipeline-rust"
-version = "0.2.0"
+version = "0.2.2"
 edition = "2021"
 license = "MIT"
 readme = "README.md"
