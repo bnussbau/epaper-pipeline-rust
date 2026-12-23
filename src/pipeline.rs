@@ -2,6 +2,7 @@ use crate::model::Model;
 use crate::payload::Payload;
 use crate::stage::Stage;
 use crate::ProcessingError;
+use std::path::PathBuf;
 use std::sync::RwLock;
 
 /// `None` means fake mode is off. `Some(None)` is fake mode without a seed.
@@ -46,18 +47,28 @@ impl EpaperPipeline {
     /// Runs every stage, starting from [`Payload::Null`].
     ///
     /// A stage error is wrapped as `Pipeline processing failed: {message}`.
+    ///
+    /// Intermediate files written by stages (e.g. the [`crate::BrowserStage`]
+    /// screenshot) are deleted afterwards, also when a stage fails. The final
+    /// result is kept and owned by the caller.
     pub fn process(&mut self) -> Result<Payload, ProcessingError> {
+        let result = self.run_stages();
+        let keep = match &result {
+            Ok(Payload::String(path)) => Some(PathBuf::from(path)),
+            _ => None,
+        };
+        for stage in &mut self.stages {
+            stage.cleanup_temporary_files(keep.as_deref());
+        }
+        result
+    }
+
+    fn run_stages(&mut self) -> Result<Payload, ProcessingError> {
         let mut payload = Payload::Null;
         for stage in &mut self.stages {
-            payload = match stage.process(payload) {
-                Ok(next) => next,
-                Err(error) => {
-                    return Err(ProcessingError::with_source(
-                        format!("Pipeline processing failed: {error}"),
-                        error,
-                    ));
-                }
-            };
+            payload = stage.process(payload).map_err(|error| {
+                ProcessingError::with_source(format!("Pipeline processing failed: {error}"), error)
+            })?;
         }
         Ok(payload)
     }

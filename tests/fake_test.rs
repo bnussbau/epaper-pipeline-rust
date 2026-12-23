@@ -1,6 +1,10 @@
-use epaper_pipeline::{BrowserStage, EpaperPipeline, ImageStage, Model, Payload, Stage};
+use epaper_pipeline::{
+    BrowserStage, EpaperPipeline, ImageStage, Model, Payload, ProcessingError, Stage,
+};
 use serial_test::serial;
 use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 mod common;
 
@@ -174,4 +178,83 @@ fn clears_the_seed_when_fake_mode_is_restored() {
     );
     EpaperPipeline::restore();
     assert!(EpaperPipeline::get_fake_seed().is_none());
+}
+
+/// Passes the payload on and remembers it, so a test can see the intermediate path.
+struct Record(Arc<Mutex<Option<String>>>);
+
+impl Stage for Record {
+    fn process(&mut self, payload: Payload) -> Result<Payload, ProcessingError> {
+        *self.0.lock().unwrap() = payload.as_str().map(str::to_owned);
+        Ok(payload)
+    }
+}
+
+struct Fail;
+
+impl Stage for Fail {
+    fn process(&mut self, _payload: Payload) -> Result<Payload, ProcessingError> {
+        Err(ProcessingError::new("Stage failed"))
+    }
+}
+
+fn recorded(seen: &Arc<Mutex<Option<String>>>) -> PathBuf {
+    PathBuf::from(seen.lock().unwrap().clone().expect("screenshot path"))
+}
+
+#[test]
+#[serial]
+fn pipeline_deletes_the_intermediate_screenshot_and_keeps_the_result() {
+    restore();
+    EpaperPipeline::fake(None);
+    let seen = Arc::new(Mutex::new(None));
+    let result = EpaperPipeline::new()
+        .model(Model::TRMNL_OG)
+        .pipe(BrowserStage::new().html("<html></html>"))
+        .pipe(Record(Arc::clone(&seen)))
+        .pipe(ImageStage::new().format("png"))
+        .process();
+    let output = common::assert_output_exists(result);
+    let screenshot = recorded(&seen);
+    assert!(
+        !screenshot.exists(),
+        "screenshot {} was left behind",
+        screenshot.display()
+    );
+    fs::remove_file(output).unwrap();
+    restore();
+}
+
+#[test]
+#[serial]
+fn pipeline_keeps_the_screenshot_when_it_is_the_result() {
+    restore();
+    EpaperPipeline::fake(None);
+    let result = EpaperPipeline::new()
+        .pipe(BrowserStage::new().html("<html></html>"))
+        .process();
+    let output = common::assert_output_exists(result);
+    fs::remove_file(output).unwrap();
+    restore();
+}
+
+#[test]
+#[serial]
+fn pipeline_deletes_the_screenshot_when_a_later_stage_fails() {
+    restore();
+    EpaperPipeline::fake(None);
+    let seen = Arc::new(Mutex::new(None));
+    let result = EpaperPipeline::new()
+        .pipe(BrowserStage::new().html("<html></html>"))
+        .pipe(Record(Arc::clone(&seen)))
+        .pipe(Fail)
+        .process();
+    common::assert_err_contains(result, "Pipeline processing failed: Stage failed");
+    let screenshot = recorded(&seen);
+    assert!(
+        !screenshot.exists(),
+        "screenshot {} was left behind",
+        screenshot.display()
+    );
+    restore();
 }

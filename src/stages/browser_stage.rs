@@ -6,6 +6,7 @@ use crate::stage::Stage;
 use crate::ProcessingError;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use spatie_browsershot::Browsershot;
@@ -77,6 +78,11 @@ impl Renderer for ChromeRenderer {
 }
 
 /// Screenshots HTML or a URL. Dimensions fall back to 800×480.
+///
+/// The PNG is written to the system temp directory. Inside an [`EpaperPipeline`]
+/// the pipeline deletes it once the run is over, unless it is the final result.
+/// When it is the final result, or the stage is processed directly, the caller
+/// owns the file (see [`Stage::cleanup_temporary_files`]).
 pub struct BrowserStage {
     html: Option<String>,
     url: Option<String>,
@@ -86,6 +92,8 @@ pub struct BrowserStage {
     options: BTreeMap<String, Value>,
     timezone: Option<String>,
     renderer: Box<dyn Renderer>,
+    /// Screenshots this stage has written and not yet cleaned up.
+    temporary_files: Vec<PathBuf>,
 }
 
 impl BrowserStage {
@@ -108,6 +116,7 @@ impl BrowserStage {
             options: BTreeMap::new(),
             timezone: None,
             renderer,
+            temporary_files: Vec::new(),
         }
     }
 
@@ -199,15 +208,19 @@ impl BrowserStage {
         }
     }
 
-    fn fake_image() -> Result<String, ProcessingError> {
+    fn fake_image(&mut self) -> Result<String, ProcessingError> {
         let path = temp_png("browsershot_fake_")?;
-        FakeImageFactory::write(
+        if let Err(error) = FakeImageFactory::write(
             &path,
             DEFAULT_WIDTH,
             DEFAULT_HEIGHT,
             EpaperPipeline::get_fake_seed().as_deref(),
             FakeFormat::Png,
-        )?;
+        ) {
+            delete_file(&path);
+            return Err(error);
+        }
+        self.temporary_files.push(path.clone());
         Ok(path.to_string_lossy().into_owned())
     }
 }
@@ -222,7 +235,7 @@ impl Stage for BrowserStage {
     fn process(&mut self, _payload: Payload) -> Result<Payload, ProcessingError> {
         let source = self.source()?;
         if EpaperPipeline::is_fake() {
-            return Self::fake_image().map(Payload::String);
+            return self.fake_image().map(Payload::String);
         }
 
         let request = RenderRequest {
@@ -233,20 +246,33 @@ impl Stage for BrowserStage {
             options: self.options.clone(),
         };
         let output = temp_png("browsershot_")?;
-        self.renderer.render(&request, &output).map_err(|error| {
-            ProcessingError::with_source(format!("Browser rendering failed: {error}"), error)
-        })?;
+        if let Err(error) = self.renderer.render(&request, &output) {
+            delete_file(&output);
+            return Err(ProcessingError::with_source(
+                format!("Browser rendering failed: {error}"),
+                error,
+            ));
+        }
 
         if !output.exists() {
             return Err(ProcessingError::new(
                 "Browser rendering failed: Failed to generate browser screenshot",
             ));
         }
+        self.temporary_files.push(output.clone());
         Ok(Payload::String(output.to_string_lossy().into_owned()))
     }
 
     fn configure_from_model(&mut self, model: Model) {
         self.apply_model(model);
+    }
+
+    fn cleanup_temporary_files(&mut self, keep: Option<&Path>) {
+        for path in self.temporary_files.drain(..) {
+            if keep != Some(path.as_path()) {
+                delete_file(&path);
+            }
+        }
     }
 }
 
@@ -263,4 +289,10 @@ fn temp_png(prefix: &str) -> Result<PathBuf, ProcessingError> {
     file.into_temp_path()
         .keep()
         .map_err(|error| ProcessingError::new(error.to_string()))
+}
+
+fn delete_file(path: &Path) {
+    if path.is_file() {
+        let _ = fs::remove_file(path);
+    }
 }

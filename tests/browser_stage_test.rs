@@ -1,7 +1,8 @@
 use epaper_pipeline::{
     BrowserStage, Browsershot, Model, Payload, ProcessingError, RenderRequest, Renderer, Stage,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 mod common;
 
@@ -14,6 +15,23 @@ impl Renderer for PngRenderer {
             .map_err(|error| ProcessingError::new(error.to_string()))?;
         Ok(())
     }
+}
+
+/// Writes a partial file, records where, then fails like a crashed browser would.
+struct FailingRenderer {
+    output: Arc<Mutex<Option<PathBuf>>>,
+}
+
+impl Renderer for FailingRenderer {
+    fn render(&self, _request: &RenderRequest, output: &Path) -> Result<(), ProcessingError> {
+        std::fs::write(output, b"partial").expect("write partial output");
+        *self.output.lock().unwrap() = Some(output.to_path_buf());
+        Err(ProcessingError::new("renderer crashed"))
+    }
+}
+
+fn mock_stage() -> BrowserStage {
+    BrowserStage::with_renderer(Box::new(PngRenderer)).html("<html></html>")
 }
 
 fn html_stage() -> BrowserStage {
@@ -166,4 +184,45 @@ fn can_process_with_use_default_dimensions_ignoring_model() {
 fn throws_processing_exception_when_browsershot_fails() {
     let mut stage = html_stage().set_browser_option("timeout", 1);
     common::assert_err_contains(stage.process(Payload::Null), "Browser rendering failed:");
+}
+
+#[test]
+fn cleanup_deletes_the_screenshot() {
+    let mut stage = mock_stage();
+    let path = common::assert_output_exists(stage.process(Payload::Null));
+    stage.cleanup_temporary_files(None);
+    assert!(
+        !path.exists(),
+        "screenshot {} was not deleted",
+        path.display()
+    );
+}
+
+#[test]
+fn cleanup_keeps_the_screenshot_to_keep() {
+    let mut stage = mock_stage();
+    let path = common::assert_output_exists(stage.process(Payload::Null));
+    stage.cleanup_temporary_files(Some(&path));
+    assert!(
+        path.exists(),
+        "kept screenshot {} was deleted",
+        path.display()
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn deletes_the_output_file_when_rendering_fails() {
+    let output = Arc::new(Mutex::new(None));
+    let mut stage = BrowserStage::with_renderer(Box::new(FailingRenderer {
+        output: Arc::clone(&output),
+    }))
+    .html("<html></html>");
+    common::assert_err_contains(stage.process(Payload::Null), "Browser rendering failed:");
+    let path = output.lock().unwrap().clone().expect("renderer was called");
+    assert!(
+        !path.exists(),
+        "failed output {} was left behind",
+        path.display()
+    );
 }

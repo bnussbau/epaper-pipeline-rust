@@ -1,6 +1,7 @@
 use crate::model::Model;
 use crate::payload::Payload;
 use crate::ProcessingError;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// One step in an [`crate::EpaperPipeline`].
@@ -11,6 +12,12 @@ pub trait Stage {
     fn process(&mut self, payload: Payload) -> Result<Payload, ProcessingError>;
 
     fn configure_from_model(&mut self, _model: Model) {}
+
+    /// Delete intermediate files this stage wrote, except `keep` (the pipeline result).
+    ///
+    /// [`crate::EpaperPipeline::process`] calls this on every stage after the run,
+    /// whether it succeeded or failed. The default does nothing.
+    fn cleanup_temporary_files(&mut self, _keep: Option<&Path>) {}
 }
 
 impl<S> Stage for Arc<Mutex<S>>
@@ -27,5 +34,11 @@ where
         self.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .configure_from_model(model);
+    }
+
+    fn cleanup_temporary_files(&mut self, keep: Option<&Path>) {
+        self.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cleanup_temporary_files(keep);
     }
 }
