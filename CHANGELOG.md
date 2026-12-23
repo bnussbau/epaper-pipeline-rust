@@ -2,6 +2,14 @@
 
 All notable changes to `epaper-pipeline` will be documented in this file.
 
+## 0.2.1 - 2026-12-23
+
+### What's Changed
+
+* fix: cleanup temp files
+
+**Full Changelog**: https://github.com/bnussbau/epaper-pipeline-rust/compare/0.2.0...0.2.1
+
 ## 0.2.0 - 2026-12-03
 
 ### What's Changed
