@@ -22,6 +22,24 @@ pub struct ModelData {
     pub kind: String,
     pub palette_ids: Vec<String>,
     pub default_palette_id: Option<String>,
+    /// TRMNL Framework styling for the device; `None` for models the framework doesn't render.
+    pub css: Option<ModelCss>,
+}
+
+/// The TRMNL Framework classes and CSS variables that size a page for the device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCss {
+    pub classes: ModelCssClasses,
+    /// Custom properties such as `--screen-w`, in `models.json` order.
+    pub variables: Vec<(String, String)>,
+}
+
+/// Framework classes for the screen element, such as `screen--ogv2`, `screen--md` and `screen--density-1x`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCssClasses {
+    pub device: String,
+    pub size: String,
+    pub density: String,
 }
 
 impl ModelData {
@@ -108,11 +126,40 @@ fn parse_models(json: &str) -> Result<BTreeMap<String, ModelData>, ProcessingErr
             kind: string_field(entry, "kind"),
             palette_ids: string_array(entry, "palette_ids"),
             default_palette_id: non_empty_string(entry, "default_palette_id"),
+            css: entry.get("css").map(parse_css),
         };
         models.insert(model.name.clone(), model);
     }
 
     Ok(models)
+}
+
+fn parse_css(css: &Value) -> ModelCss {
+    let classes = css.get("classes").unwrap_or(&Value::Null);
+    let variables = css
+        .get("variables")
+        .and_then(Value::as_array)
+        .map(|pairs| {
+            pairs
+                .iter()
+                .filter_map(|pair| match pair.as_array().map(Vec::as_slice) {
+                    Some([Value::String(name), Value::String(value)]) => {
+                        Some((name.clone(), value.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    ModelCss {
+        classes: ModelCssClasses {
+            device: string_field(classes, "device"),
+            size: string_field(classes, "size"),
+            density: string_field(classes, "density"),
+        },
+        variables,
+    }
 }
 
 pub(crate) fn string_field(entry: &Value, key: &str) -> String {

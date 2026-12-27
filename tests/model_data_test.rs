@@ -1,4 +1,5 @@
 use epaper_pipeline::data::ModelData;
+use epaper_pipeline::Model;
 
 #[test]
 fn can_load_models_from_json() {
@@ -113,6 +114,39 @@ fn returns_null_when_a_model_has_no_palette() {
     assert_eq!(model.resolved_palette_id(), None);
 }
 
+#[test]
+fn reads_the_framework_classes_of_a_model() {
+    let css = ModelData::get_by_name("og_plus")
+        .expect("og_plus")
+        .css
+        .expect("css");
+
+    assert_eq!(css.classes.device, "screen--ogv2");
+    assert_eq!(css.classes.size, "screen--md");
+    assert_eq!(css.classes.density, "screen--density-1x");
+}
+
+#[test]
+fn reads_the_css_variables_of_a_model_in_order() {
+    let css = Model::V2.get_css().expect("css");
+
+    assert_eq!(css.classes.device, "screen--v2");
+    assert_eq!(css.classes.size, "screen--lg");
+    assert_eq!(
+        css.variables.first(),
+        Some(&("--screen-w".to_string(), "1040px".to_string()))
+    );
+    assert!(css
+        .variables
+        .contains(&("--pixel-ratio".to_string(), "1.8".to_string())));
+}
+
+#[test]
+fn has_no_css_for_models_the_framework_does_not_render() {
+    assert_eq!(ModelData::get_by_name("og_bmp").expect("og_bmp").css, None);
+    assert_eq!(ModelData::get_by_name("tidbyt").expect("tidbyt").css, None);
+}
+
 fn custom(palette_ids: Vec<String>, default_palette_id: Option<String>) -> ModelData {
     ModelData {
         name: "custom".into(),
@@ -131,5 +165,6 @@ fn custom(palette_ids: Vec<String>, default_palette_id: Option<String>) -> Model
         kind: "byod".into(),
         palette_ids,
         default_palette_id,
+        css: None,
     }
 }

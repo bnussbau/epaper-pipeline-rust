@@ -1,4 +1,4 @@
-use crate::data::ModelData;
+use crate::data::{ModelCss, ModelData};
 use crate::ProcessingError;
 use std::str::FromStr;
 
@@ -175,6 +175,10 @@ impl Model {
 
     pub fn get_default_palette_id(self) -> Option<String> {
         self.get_data().default_palette_id
+    }
+
+    pub fn get_css(self) -> Option<ModelCss> {
+        self.get_data().css
     }
 
     /// Enum variants whose wire value is present in `models.json` for `kind`, in declaration order.
