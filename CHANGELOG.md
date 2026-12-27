@@ -2,6 +2,14 @@
 
 All notable changes to `epaper-pipeline` will be documented in this file.
 
+## 0.3.1 - 2026-12-27
+
+### What's Changed
+
+* fix: wait for network idle before taking the screenshot
+
+**Full Changelog**: https://github.com/bnussbau/epaper-pipeline-rust/compare/0.3.0...0.3.1
+
 ## 0.3.0 - 2026-12-27
 
 ### What's Changed
