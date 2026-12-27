@@ -113,7 +113,8 @@ impl BrowserStage {
             width: None,
             height: None,
             use_default_dimensions: false,
-            options: BTreeMap::new(),
+            // The TRMNL framework's JS (overflow, clamping, content limiting) settles after the load event.
+            options: BTreeMap::from([("waitUntil".to_string(), Value::from("networkidle0"))]),
             timezone: None,
             renderer,
             temporary_files: Vec::new(),

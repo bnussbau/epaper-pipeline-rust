@@ -109,7 +109,7 @@ let image = EpaperPipeline::new()
 
 `BrowserStage::with_browsershot` takes a [`Browsershot`](https://docs.rs/spatie-browsershot/latest/spatie_browsershot/struct.Browsershot.html), the same idea as passing a Browsershot instance into the PHP stage. The stage clones it, then sets the URL or HTML, window size, PNG screenshot type, timezone, and any `set_browser_option` values before `save`.
 
-`set_browser_option` names are Browsershot option names. `timeout` and `delay` are milliseconds. `addStyleTag` is `{"content": "css"}`. Dotted keys such as `viewport.deviceScaleFactor` set nested options. Unknown names are rejected when the screenshot runs.
+The stage waits for network idle (`waitUntil: networkidle0`) before the screenshot, so scripts that run after the load event have settled; `set_browser_option("waitUntil", …)` overrides it. `set_browser_option` names are Browsershot option names. `timeout` and `delay` are milliseconds. `addStyleTag` is `{"content": "css"}`. Dotted keys such as `viewport.deviceScaleFactor` set nested options. Unknown names are rejected when the screenshot runs.
 
 ```rust
 use epaper_pipeline::{BrowserStage, Browsershot, EpaperPipeline, ImageStage, Model};

@@ -1,6 +1,8 @@
 use epaper_pipeline::{
     BrowserStage, Browsershot, Model, Payload, ProcessingError, RenderRequest, Renderer, Stage,
 };
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -225,4 +227,42 @@ fn deletes_the_output_file_when_rendering_fails() {
         "failed output {} was left behind",
         path.display()
     );
+}
+
+/// Records the options of the last render.
+struct RecordingRenderer {
+    options: Arc<Mutex<BTreeMap<String, Value>>>,
+}
+
+impl Renderer for RecordingRenderer {
+    fn render(&self, request: &RenderRequest, output: &Path) -> Result<(), ProcessingError> {
+        *self.options.lock().unwrap() = request.options.clone();
+        PngRenderer.render(request, output)
+    }
+}
+
+fn rendered_options(
+    configure: impl FnOnce(BrowserStage) -> BrowserStage,
+) -> BTreeMap<String, Value> {
+    let options = Arc::new(Mutex::new(BTreeMap::new()));
+    let renderer = RecordingRenderer {
+        options: Arc::clone(&options),
+    };
+    let mut stage =
+        configure(BrowserStage::with_renderer(Box::new(renderer)).html("<html></html>"));
+    common::assert_output_exists(stage.process(Payload::Null));
+    let recorded = options.lock().unwrap().clone();
+    recorded
+}
+
+#[test]
+fn waits_for_network_idle_by_default() {
+    let options = rendered_options(|stage| stage);
+    assert_eq!(options.get("waitUntil"), Some(&Value::from("networkidle0")));
+}
+
+#[test]
+fn wait_until_can_be_overridden() {
+    let options = rendered_options(|stage| stage.set_browser_option("waitUntil", "load"));
+    assert_eq!(options.get("waitUntil"), Some(&Value::from("load")));
 }
